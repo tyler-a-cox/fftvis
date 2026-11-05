@@ -1,6 +1,17 @@
-import pytest
+"""GPUBeamEvaluator: the parity cases on a real GPU, and import-time behaviour."""
+
 import numpy as np
+import pytest
+
+from _gpu_beam_cases import GPUBeamCases
+from fftvis import wrapper
+from fftvis.gpu import utils
 from fftvis.gpu.beams import GPUBeamEvaluator
+
+
+@pytest.mark.requires_gpu
+class TestGPUBeamParity(GPUBeamCases):
+    pass
 
 
 def test_gpu_beam_evaluator_init():
@@ -18,24 +29,27 @@ def test_gpu_beam_evaluator_init():
     assert evaluator.precision == 2
 
 
-def test_gpu_beam_evaluator_not_implemented():
-    """Test that the GPUBeamEvaluator methods raise NotImplementedError."""
-    # Create a GPU evaluator
-    evaluator = GPUBeamEvaluator()
-    
-    # Test evaluate_beam
-    with pytest.raises(NotImplementedError):
-        evaluator.evaluate_beam(
-            beam=None,
-            az=np.array([0.0]),
-            za=np.array([0.0]),
-            polarized=False,
-            freq=150e6,
-        )
-    
-    # Test get_apparent_flux_polarized
-    with pytest.raises(NotImplementedError):
-        evaluator.get_apparent_flux_polarized(
-            beam=np.array([[[1.0]]]),
-            flux=np.array([1.0]),
+@pytest.mark.parametrize("precision,dtype", [(1, np.complex64), (2, np.complex128)])
+def test_precision_sets_beam_dtype(precision, dtype):
+    assert GPUBeamEvaluator(precision=precision)._beam_dtype() == dtype
+
+
+def test_invalid_precision():
+    with pytest.raises(ValueError, match="precision"):
+        GPUBeamEvaluator(precision=3)
+
+
+def test_create_beam_evaluator_gpu():
+    evaluator = wrapper.create_beam_evaluator("gpu", precision=1)
+    assert isinstance(evaluator, GPUBeamEvaluator)
+    assert evaluator.precision == 1
+    assert evaluator.beam_list == []
+    assert evaluator.beam_idx is None
+
+
+def test_evaluate_beam_without_gpu_stack(monkeypatch):
+    monkeypatch.setattr(utils, "cp", None)
+    with pytest.raises(ImportError, match="cupy and cufinufft"):
+        GPUBeamEvaluator().evaluate_beam(
+            beam=None, az=np.array([0.0]), za=np.array([0.0]), polarized=False, freq=150e6,
         )

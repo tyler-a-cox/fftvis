@@ -223,9 +223,10 @@ def test_wrapper_beam_creation():
     assert cpu_evaluator.beam_list == []
     assert cpu_evaluator.beam_idx is None
     
-    # Test GPU creation (should raise NotImplementedError)
-    with pytest.raises(NotImplementedError):
-        create_beam_evaluator(backend="gpu")
+    # Test GPU creation
+    from fftvis.gpu.beams import GPUBeamEvaluator
+
+    assert isinstance(create_beam_evaluator(backend="gpu"), GPUBeamEvaluator)
     
     # Test invalid backend
     with pytest.raises(ValueError):

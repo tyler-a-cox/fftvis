@@ -31,6 +31,7 @@ import importlib.util
 import numbers
 import sys
 import types
+from pathlib import Path
 
 import finufft
 import numpy as np
@@ -301,6 +302,25 @@ def _pin_matvis_to_cpu() -> None:
         importlib.import_module(name)
 
 
+def _expose_matvis_gpu_beams() -> None:
+    """Import ``matvis.gpu.beams`` against the fake cupy, skipping ``matvis.gpu``.
+
+    ``matvis/gpu/__init__.py`` builds CUDA kernels, but ``matvis.gpu.beams``
+    itself only needs cupy and ``cupyx.scipy.ndimage``. Registering a bare
+    ``matvis.gpu`` package lets fftvis import matvis's real
+    ``gpu_beam_interpolation``, which then runs on numpy / scipy.ndimage.
+    """
+    import matvis
+
+    package = types.ModuleType("matvis.gpu")
+    package.__path__ = [str(Path(matvis.__file__).parent / "gpu")]
+    package.__package__ = "matvis.gpu"
+    setattr(package, SHIM_MARKER, True)
+    sys.modules["matvis.gpu"] = package
+    matvis.gpu = package
+    importlib.import_module("matvis.gpu.beams")
+
+
 def install() -> None:
     """Put the fake GPU modules into ``sys.modules``.
 
@@ -330,3 +350,4 @@ def install() -> None:
     sys.modules["cupyx.scipy"] = cupyx_scipy
     sys.modules["cupyx.scipy.ndimage"] = ndimage
     sys.modules["cufinufft"] = _make_cufinufft()
+    _expose_matvis_gpu_beams()

@@ -43,7 +43,12 @@ def create_beam_evaluator(
         evaluator.beam_idx = None
         return evaluator
     elif backend == "gpu":
-        raise NotImplementedError("GPU backend not yet implemented")
+        from .gpu.beams import GPUBeamEvaluator
+
+        evaluator = GPUBeamEvaluator(**kwargs)
+        evaluator.beam_list = []
+        evaluator.beam_idx = None
+        return evaluator
     else:
         raise ValueError(f"Unsupported backend: {backend}")
 
