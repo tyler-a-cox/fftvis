@@ -1,7 +1,6 @@
 import pytest
 import numpy as np
 from fftvis.gpu.beams import GPUBeamEvaluator
-from fftvis.gpu.utils import inplace_rot
 
 
 def test_gpu_beam_evaluator_init():
@@ -40,14 +39,3 @@ def test_gpu_beam_evaluator_not_implemented():
             beam=np.array([[[1.0]]]),
             flux=np.array([1.0]),
         )
-
-
-def test_gpu_inplace_rot_not_implemented():
-    """Test that the GPU inplace_rot function raises NotImplementedError."""
-    # Create sample inputs
-    rot = np.eye(3)
-    b = np.zeros((3, 10))
-    
-    # Test that it raises NotImplementedError
-    with pytest.raises(NotImplementedError):
-        inplace_rot(rot, b) 

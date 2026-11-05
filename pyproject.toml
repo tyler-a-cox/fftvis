@@ -56,6 +56,13 @@ dev = [
     "pyuvsim[sim]",
     "hera_sim"
 ]
+# cufinufft 2.4.1 is the first release with the GPU type-3 transforms
+# (cufinufft.nufft2d3 / nufft3d3) that the GPU backend relies on.
+# Plain `cupy` on PyPI is a source distribution, so installing it compiles the
+# whole library; the CUDA-specific extras pull the prebuilt cupy wheels instead.
+gpu = ["cufinufft>=2.4.1"]
+gpu-cuda12 = ["cufinufft>=2.4.1", "cupy-cuda12x"]
+gpu-cuda11 = ["cufinufft>=2.4.1", "cupy-cuda11x"]
 
 [project.scripts]
 fftvis = "fftvis.cli:app"
