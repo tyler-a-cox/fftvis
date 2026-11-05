@@ -126,6 +126,9 @@ def _make_cupy() -> types.ModuleType:
         Device=_Device,
         runtime=types.SimpleNamespace(getDeviceCount=lambda: 1),
     )
+    # cupy's default memory pool; nothing is cached on the host.
+    _pool = types.SimpleNamespace(free_bytes=lambda: 0, free_all_blocks=lambda: None)
+    fake_cp.get_default_memory_pool = lambda: _pool
     setattr(fake_cp, SHIM_MARKER, True)
     return fake_cp
 
