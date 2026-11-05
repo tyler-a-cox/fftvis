@@ -53,3 +53,14 @@ def test_evaluate_beam_without_gpu_stack(monkeypatch):
         GPUBeamEvaluator().evaluate_beam(
             beam=None, az=np.array([0.0]), za=np.array([0.0]), polarized=False, freq=150e6,
         )
+
+
+def test_to_host_numpy_and_lists():
+    """Host input is returned as a numpy array (no cupy needed)."""
+    from fftvis.gpu.beams import _to_host
+
+    a = np.arange(3.0)
+    assert _to_host(a) is a
+    out = _to_host([1, 2])
+    assert isinstance(out, np.ndarray)
+    np.testing.assert_array_equal(out, [1, 2])

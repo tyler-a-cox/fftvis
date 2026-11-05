@@ -452,6 +452,80 @@ class GPUSimulateCases:
                 telescope_loc=TELESCOPE_LOC, backend="gpu", coord_method=name,
             )
 
+    def test_bcrs_set_once(self, monkeypatch):
+        """update_bcrs_every longer than the observation: BCRS is set once, up front."""
+        from matvis.cpu.coords import CoordinateRotationERFA
+
+        spy = _Spy(CoordinateRotationERFA._set_bcrs)
+        monkeypatch.setattr(CoordinateRotationERFA, "_set_bcrs", spy)
+        rng = np.random.default_rng(17)
+        ra, dec, fluxes = sky(rng, 1)
+        cpu, gpu = run_both(
+            ants=antennas(rng), fluxes=fluxes, ra=ra, dec=dec, freqs=FREQS[:1],
+            beam=ShortDipoleBeam(), polarized=True,
+            coord_method="CoordinateRotationERFA",
+            coord_method_params={"update_bcrs_every": 1e9},
+        )
+        # Both engines set it at index 0 before the first time step.
+        assert sum(args[1:] == (0,) for args, _ in spy.calls) >= 2
+        assert _rel_err(gpu, cpu) < tolerance(2)
+
+    def test_eigenbeams_unpolarized_engine(self):
+        """beam_coefs with unpolarized (power) basis beams, called on the engines.
+
+        simulate_vis rejects beam_coefs with polarized=False, but both engines
+        accept it: each basis pair is then a power-beam product.
+        """
+        from pyuvdata.beam_interface import BeamInterface
+
+        from fftvis.core.beam_basis import compute_beam_basis
+        from fftvis.cpu.cpu_simulate import CPUSimulationEngine
+        from fftvis.gpu.gpu_simulate import GPUSimulationEngine
+
+        rng = np.random.default_rng(18)
+        freqs = np.array([CST_FREQ])
+        dip = dipole_uvbeam(freqs)
+        eigenbeams, coefs = compute_beam_basis(
+            [dip, distinct_complex_beam(dip), read_efield_beam()],
+            freq=CST_FREQ, polarized=False, threshold=1e-12,
+        )
+        assert len(eigenbeams) >= 2
+        ants = antennas(rng)
+        ra, dec, fluxes = sky(rng, 1)
+        kwargs = dict(
+            ants=ants, freqs=freqs, fluxes=fluxes, ra=ra, dec=dec, times=TIMES,
+            telescope_loc=TELESCOPE_LOC, polarized=False,
+            beam_list=[BeamInterface(b) for b in eigenbeams],
+            beam_coefs=coefs[np.array([ant % 3 for ant in ants]), :, None],
+            baselines=[(a, b) for a in ants for b in ants],
+            beam_spline_opts={"order": 1},
+        )
+        cpu = CPUSimulationEngine().simulate(**kwargs)
+        gpu = GPUSimulationEngine().simulate(**kwargs)
+        assert isinstance(gpu, np.ndarray) and gpu.shape == cpu.shape
+        assert np.linalg.norm(cpu) > 0
+        assert _rel_err(gpu, cpu) < tolerance(2)
+
+    def test_apparent_coherency_cast_to_complex_dtype(self):
+        """The returned coherency has ``complex_dtype`` even if the buffer does not."""
+        import cupy as cp
+
+        from fftvis.gpu import gpu_simulate
+
+        rng = np.random.default_rng(19)
+        beam = cp.asarray(rng.uniform(0.1, 1.0, 5) + 0j)
+        flux = cp.asarray(rng.uniform(0.5, 2.0, (5, 1)))
+        out = gpu_simulate._compute_apparent_coherency(
+            beam_evaluations=[beam], bi=0, bj=0, flux_here=flux, freqidx=0,
+            polarized=False, polarized_sky_model=False, nfeeds=1, nsim_sources=5,
+            complex_dtype=np.dtype(np.complex64),
+            apparent_buf=cp.empty(5, dtype=np.complex128),
+        )
+        assert out.dtype == np.complex64 and out.shape == (1, 5)
+        np.testing.assert_allclose(
+            cp.asnumpy(out)[0], cp.asnumpy(beam * flux[:, 0]), rtol=1e-6
+        )
+
 
 # --------------------------------------------------------------------------
 # tyler-a-cox/fftvis#78: mixed-beam polarization

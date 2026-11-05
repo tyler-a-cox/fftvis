@@ -845,7 +845,7 @@ class GPUSimulationEngine(SimulationEngine):
         )
 
         if getattr(coord_mgr, "update_bcrs_every", 0) > (times[-1] - times[0]).to(un.s):
-            coord_mgr._set_bcrs(0)  # pragma: no cover
+            coord_mgr._set_bcrs(0)
 
         init_time = time.time()
 
