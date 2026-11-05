@@ -3,7 +3,7 @@
 import numpy as np
 from matvis.cpu.coords import CoordinateRotationERFA
 
-from _gpu_simulate_cases import GPUSimulateCases
+from _gpu_simulate_cases import GPUMixedBeamCases, GPUSimulateCases
 
 
 class ShimGPUCoordinateRotationERFA(CoordinateRotationERFA):
@@ -27,6 +27,10 @@ class TestGPUSimulateParityShim(GPUSimulateCases):
         monkeypatch.setattr(matvis.core.coords, "HAVE_CUDA", True)
         monkeypatch.setattr(matvis.core.coords, "cp", cupy, raising=False)
         return ShimGPUCoordinateRotationERFA.__name__
+
+
+class TestGPUMixedBeamsShim(GPUMixedBeamCases):
+    pass
 
 
 def test_shim_rotator_is_registered():

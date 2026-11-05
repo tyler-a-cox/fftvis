@@ -7,7 +7,7 @@ run on every machine under the CPU shim via ``tests/test_gpu_shim.py``.
 import numpy as np
 import pytest
 
-from _gpu_simulate_cases import GPUSimulateCases
+from _gpu_simulate_cases import GPUMixedBeamCases, GPUSimulateCases
 from fftvis.core.simulate import SimulationEngine
 from fftvis.gpu import gpu_simulate, utils
 from fftvis.gpu.gpu_simulate import GPUSimulationEngine, estimate_type3_grid
@@ -15,6 +15,11 @@ from fftvis.gpu.gpu_simulate import GPUSimulationEngine, estimate_type3_grid
 
 @pytest.mark.requires_gpu
 class TestGPUSimulateParity(GPUSimulateCases):
+    pass
+
+
+@pytest.mark.requires_gpu
+class TestGPUMixedBeams(GPUMixedBeamCases):
     pass
 
 

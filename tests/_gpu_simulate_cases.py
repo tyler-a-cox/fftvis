@@ -94,6 +94,27 @@ def dipole(polarized, freqs=FREQS):
     return ShortDipoleBeam() if polarized else dipole_uvbeam(freqs)
 
 
+def distinct_complex_beam(beam):
+    """Copy of an efield UVBeam with a different, complex polarization response.
+
+    The same construction as ``_distinct_complex_beam`` in
+    tests/test_cpu_simulate.py of tyler-a-cox/fftvis#78.
+    """
+    other = beam.copy()
+    other.data_array[:, 1] *= np.exp(0.6j)
+    other.data_array[0] *= 0.8
+    return other
+
+
+def hex_grid(spacing=14.6):
+    """A seven-element hexagonal array, griddable (type-1 transform)."""
+    unit = [(-0.5, 1), (0.5, 1), (-1.0, 0), (0.0, 0), (1.0, 0), (-0.5, -1), (0.5, -1)]
+    return {
+        i: spacing * np.array([x, row * np.sqrt(3) / 2, 0.0])
+        for i, (x, row) in enumerate(unit)
+    }
+
+
 def run_both(**kwargs):
     """simulate_vis on both backends with identical arguments."""
     kwargs.setdefault("times", TIMES)
@@ -241,6 +262,101 @@ class GPUSimulateCases:
         )
         assert _rel_err(gpu, cpu) < tolerance(2)
 
+    # -------------------------------------------------- gridded (type 1)
+    @pytest.mark.parametrize("two_beams", [False, True])
+    @pytest.mark.parametrize("polarized,polarized_sky", [
+        (False, False), (True, False), (True, True),
+    ])
+    def test_gridded_type1(self, monkeypatch, polarized, polarized_sky, two_beams):
+        """A gridded array uses the type-1 transform with one cached plan."""
+        from fftvis.gpu import gpu_simulate, nufft
+
+        type1 = _Spy(gpu_simulate.gpu_nufft2d_type1)
+        type3 = _Spy(gpu_simulate.gpu_nufft2d)
+        plans = _Spy(nufft.cufinufft.Plan)
+        monkeypatch.setattr(gpu_simulate, "gpu_nufft2d_type1", type1)
+        monkeypatch.setattr(gpu_simulate, "gpu_nufft2d", type3)
+        monkeypatch.setattr(nufft.cufinufft, "Plan", plans)
+
+        rng = np.random.default_rng(14)
+        ants = hex_grid()
+        ra, dec, fluxes = sky(rng, len(FREQS), polarized_sky=polarized_sky)
+        kwargs = dict(ants=ants, fluxes=fluxes, ra=ra, dec=dec, freqs=FREQS,
+                      polarized=polarized)
+        if two_beams:
+            # Distinct beams, so some type-1 baselines are flipped.
+            beam0 = dipole_uvbeam(FREQS)
+            kwargs.update(
+                beam=[beam0, distinct_complex_beam(beam0)],
+                beam_idx=np.array([ant % 2 for ant in ants]),
+                baselines=[(a, b) for a in ants for b in ants if a <= b],
+            )
+        else:
+            kwargs["beam"] = dipole(polarized)
+        cpu, gpu = run_both(**kwargs)
+
+        assert type1.calls and not type3.calls
+        # One plan for every time, frequency and beam pair; released afterwards.
+        assert len(plans.calls) == 1 < len(type1.calls)
+        assert not nufft._TYPE1_PLANS
+        assert _rel_err(gpu, cpu) < tolerance(2)
+
+    @pytest.mark.parametrize("polarized", [False, True])
+    def test_gridded_force_use_type3(self, monkeypatch, polarized):
+        """force_use_type3 opts a gridded array out of the type-1 transform."""
+        from fftvis.gpu import gpu_simulate
+
+        type1 = _Spy(gpu_simulate.gpu_nufft2d_type1)
+        type3 = _Spy(gpu_simulate.gpu_nufft2d)
+        monkeypatch.setattr(gpu_simulate, "gpu_nufft2d_type1", type1)
+        monkeypatch.setattr(gpu_simulate, "gpu_nufft2d", type3)
+        rng = np.random.default_rng(15)
+        ra, dec, fluxes = sky(rng, len(FREQS))
+        kwargs = dict(ants=hex_grid(), fluxes=fluxes, ra=ra, dec=dec, freqs=FREQS,
+                      beam=dipole(polarized), polarized=polarized)
+        cpu, gpu = run_both(**kwargs, force_use_type3=True)
+        assert type3.calls and not type1.calls
+        assert _rel_err(gpu, cpu) < tolerance(2)
+        # Type 1 and type 3 agree on the same array.
+        gpu_type1 = simulate_vis(backend="gpu", times=TIMES,
+                                 telescope_loc=TELESCOPE_LOC, **kwargs)
+        assert type1.calls
+        assert _rel_err(gpu_type1, gpu) < tolerance(2)
+
+    # --------------------------------------------------------- eigenbeams
+    @pytest.mark.parametrize("gridded", [False, True])
+    @pytest.mark.parametrize("polarized_sky", [False, True])
+    def test_eigenbeams(self, monkeypatch, polarized_sky, gridded):
+        """beam_coefs with polarized, complex basis beams (type 3 and type 1)."""
+        from fftvis.core.beam_basis import compute_beam_basis
+        from fftvis.gpu import gpu_simulate
+
+        basis = _Spy(gpu_simulate._compute_basis_visibilities)
+        monkeypatch.setattr(gpu_simulate, "_compute_basis_visibilities", basis)
+
+        rng = np.random.default_rng(16)
+        freqs = np.array([CST_FREQ])
+        dip = dipole_uvbeam(freqs)
+        eigenbeams, coefs = compute_beam_basis(
+            [dip, distinct_complex_beam(dip), read_efield_beam()],
+            freq=CST_FREQ, polarized=True, threshold=1e-12,
+        )
+        # Off-diagonal basis pairs and complex weights are exercised.
+        assert len(eigenbeams) >= 2 and np.iscomplexobj(coefs)
+        ants = hex_grid() if gridded else antennas(rng)
+        beam_coefs = coefs[np.array([ant % 3 for ant in ants]), :, None]
+
+        ra, dec, fluxes = sky(rng, 1, polarized_sky=polarized_sky)
+        cpu, gpu = run_both(
+            ants=ants, fluxes=fluxes, ra=ra, dec=dec, freqs=freqs,
+            beam=eigenbeams, beam_coefs=beam_coefs, polarized=True,
+            baselines=[(a, b) for a in ants for b in ants],
+            beam_spline_opts={"order": 1},
+        )
+        assert basis.calls
+        assert bool(basis.calls[0][1]["use_type1"]) == gridded
+        assert _rel_err(gpu, cpu) < tolerance(2)
+
     # ------------------------------------------------------ engine behaviour
     def test_nprocesses_warning(self, caplog):
         rng = np.random.default_rng(8)
@@ -336,23 +452,179 @@ class GPUSimulateCases:
                 telescope_loc=TELESCOPE_LOC, backend="gpu", coord_method=name,
             )
 
-    def test_not_implemented_paths(self):
-        rng = np.random.default_rng(13)
-        ra, dec, fluxes = sky(rng, 1)
-        grid = {i: np.array([10.0 * (i % 3), 10.0 * (i // 3), 0.0]) for i in range(6)}
-        kwargs = dict(
-            fluxes=fluxes, ra=ra, dec=dec, freqs=FREQS[:1], beam=ShortDipoleBeam(),
-            polarized=True, times=TIMES, telescope_loc=TELESCOPE_LOC, backend="gpu",
-        )
-        with pytest.raises(NotImplementedError, match="force_use_type3=True"):
-            simulate_vis(ants=grid, **kwargs)
-        # The same gridded array runs with the type-3 transform when asked.
-        cpu = simulate_vis(ants=grid, **{**kwargs, "backend": "cpu"}, force_use_type3=True)
-        gpu = simulate_vis(ants=grid, **kwargs, force_use_type3=True)
-        assert _rel_err(gpu, cpu) < tolerance(2)
 
-        with pytest.raises(NotImplementedError, match="eigenbeams"):
-            simulate_vis(
-                ants=antennas(rng), **kwargs,
-                beam_coefs=np.ones((NANTS, 1, 1), dtype=complex),
+# --------------------------------------------------------------------------
+# tyler-a-cox/fftvis#78: mixed-beam polarization
+# --------------------------------------------------------------------------
+def _stokes(nsrc, polarized_sky, rng):
+    """Stokes (4, 1, nsrc); Q, U, V zero unless polarized_sky (#78's ``_random_stokes``)."""
+    stokes = np.zeros((4, 1, nsrc))
+    stokes[0] = rng.uniform(1, 2, (1, nsrc))
+    if polarized_sky:
+        stokes[1:] = stokes[0] * rng.uniform(-0.3, 0.3, (3, 1, nsrc))
+    return stokes
+
+
+def _fluxes(stokes, polarized_sky):
+    return np.transpose(stokes, (2, 1, 0)) if polarized_sky else stokes[0].T
+
+
+class GPUMixedBeamCases:
+    """The mixed-beam tests of tyler-a-cox/fftvis#78, run against the GPU engine."""
+
+    @pytest.mark.parametrize("polarized_sky", [False, True])
+    def test_sim_mixed_beams_vs_pyuvsim(self, polarized_sky):
+        """Baselines between different beams match pyuvsim in both orientations."""
+        from astropy import units as un
+        from astropy.coordinates import Latitude, Longitude
+        from matvis._test_utils import get_standard_sim_params
+        from pyradiosky import SkyModel
+        from pyuvdata import BeamInterface
+        from pyuvsim import simsetup, uvsim
+        from pyuvsim.telescope import BeamList
+
+        params, _, uvbeams, _, uvdata = get_standard_sim_params(
+            use_analytic_beam=False, polarized=True, nants=3, ntime=3
+        )
+        ants = params.pop("ants")
+        beam0 = uvbeams.beam_list[0].beam
+        beam1 = distinct_complex_beam(beam0)
+        beam_idx = np.array([0, 1, 0])
+        baselines = [(0, 1), (1, 0), (1, 2), (2, 1), (0, 2)]
+
+        nsrc = len(params["ra"])
+        stokes = _stokes(nsrc, polarized_sky, np.random.default_rng(3))
+        sky_model = SkyModel(
+            name=[str(i) for i in range(nsrc)],
+            ra=Longitude(params["ra"], unit="rad"),
+            dec=Latitude(params["dec"], unit="rad"),
+            spectral_type="flat",
+            stokes=stokes * un.Jy,
+            frame="icrs",
+        )
+        uvd = uvsim.run_uvdata_uvsim(
+            uvdata,
+            BeamList([BeamInterface(beam0, beam_type="efield"),
+                      BeamInterface(beam1, beam_type="efield")]),
+            beam_dict={str(ant): int(bidx) for ant, bidx in zip(ants, beam_idx)},
+            catalog=simsetup.SkyModelData(sky_model),
+        )
+
+        fvis = simulate_vis(
+            ants=ants,
+            fluxes=_fluxes(stokes, polarized_sky),
+            ra=params["ra"],
+            dec=params["dec"],
+            freqs=params["freqs"],
+            times=params["times"],
+            beam=[beam0, beam1],
+            beam_idx=beam_idx,
+            baselines=baselines,
+            telescope_loc=params["telescope_loc"],
+            polarized=True,
+            eps=1e-12,
+            coord_method="CoordinateRotationAstropy",
+            interpolation_function="az_za_simple",
+            backend="gpu",
+        )
+
+        pyuvsim_vis = np.array([
+            [[uvd.get_data(bl + (pol,))[:, 0] for pol in row]
+             for row in (("xx", "xy"), ("yx", "yy"))]
+            for bl in baselines
+        ])
+        fftvis_vis = np.transpose(fvis[0], (3, 1, 2, 0))
+        np.testing.assert_allclose(
+            fftvis_vis, pyuvsim_vis, atol=1e-8 * np.abs(pyuvsim_vis).max()
+        )
+
+    @pytest.mark.parametrize("polarized_sky", [False, True])
+    def test_sim_mixed_beams_hermitian_type1_vs_type3(self, polarized_sky):
+        """With different beams, V_ji = V_ij^H and type 1 agrees with type 3."""
+        from matvis._test_utils import get_standard_sim_params
+
+        params, _, uvbeams, *_ = get_standard_sim_params(
+            use_analytic_beam=False, polarized=True, ntime=2
+        )
+        params.pop("ants")
+        ants = hex_grid()
+
+        beam0 = uvbeams.beam_list[0].beam
+        baselines = [(a, b) for a in ants for b in ants if a != b]
+        stokes = _stokes(len(params["ra"]), polarized_sky, np.random.default_rng(5))
+        kwargs = dict(
+            ants=ants,
+            fluxes=_fluxes(stokes, polarized_sky),
+            ra=params["ra"],
+            dec=params["dec"],
+            freqs=params["freqs"],
+            times=params["times"].jd,
+            beam=[beam0, distinct_complex_beam(beam0)],
+            beam_idx=np.array([ant % 2 for ant in ants]),
+            baselines=baselines,
+            telescope_loc=params["telescope_loc"],
+            polarized=True,
+            eps=1e-12,
+            backend="gpu",
+        )
+        vis_type1 = simulate_vis(**kwargs)
+        vis_type3 = simulate_vis(**kwargs, force_use_type3=True)
+        atol = 1e-9 * np.abs(vis_type3).max()
+        np.testing.assert_allclose(vis_type1, vis_type3, atol=atol)
+
+        index = {bl: i for i, bl in enumerate(baselines)}
+        for (a, b), i in index.items():
+            np.testing.assert_allclose(
+                vis_type1[..., index[(b, a)]],
+                np.swapaxes(vis_type1[..., i], 2, 3).conj(),
+                atol=atol,
             )
+
+    def test_complex_beams_polarized_sky_basis_matches_reference(self):
+        """Complex, different beams and a polarized sky: eigenbeams match per-antenna."""
+        from fftvis.core.beam_basis import compute_beam_basis
+
+        # #78's sim_params fixture and _complex_dipole_beams (test_beam_basis.py).
+        freq = 150e6
+        ants = {0: np.array([0.0, 0.0, 0.0]), 1: np.array([14.6, 0.0, 0.0]),
+                2: np.array([0.0, 14.6, 0.0])}
+        rng = np.random.default_rng(42)
+        nsrc = 30
+        ra = rng.uniform(0, 2 * np.pi, nsrc)
+        dec = rng.uniform(-np.pi / 4, np.pi / 4, nsrc)
+        stokes_i = rng.uniform(0.5, 2.0, (nsrc, 1))[:, :, None]
+        rng = np.random.default_rng(7)
+        fluxes = np.concatenate(
+            [stokes_i, stokes_i * rng.uniform(-0.3, 0.3, stokes_i.shape[:2] + (3,))],
+            axis=-1,
+        )
+        az = np.linspace(0, 2 * np.pi, 181)
+        za = np.linspace(0, np.pi / 2, 46)
+        beam0 = ShortDipoleBeam().to_uvbeam(
+            freq_array=np.array([freq]), beam_type="efield",
+            axis1_array=az, axis2_array=za,
+        )
+        beam0.data_array = beam0.data_array * np.exp(-((za / 0.6) ** 2))[None, None, None, :, None]
+        beam1 = beam0.copy()
+        beam1.data_array[:, 1] *= np.exp(1j * za)[None, None, :, None]
+        beam1.data_array[0] *= 0.8
+        beam_list = [beam0, beam1]
+        beam_idx = np.array([i % 2 for i in range(len(ants))])
+
+        eigenbeams, coefs = compute_beam_basis(
+            beam_list, freq=freq, polarized=True, threshold=1e-12
+        )
+        common = dict(
+            ants=ants, freqs=np.array([freq]), ra=ra, dec=dec, fluxes=fluxes,
+            times=np.array([2458119.5]),
+            telescope_loc=EarthLocation(lat="-30d43m17.5s", lon="21d25m41.9s", height=1073.0),
+            baselines=[(a, b) for a in ants for b in ants],
+            polarized=True, eps=1e-10, backend="gpu",
+        )
+        vis_ref = simulate_vis(beam=beam_list, beam_idx=beam_idx, **common)
+        vis_basis = simulate_vis(
+            beam=eigenbeams, beam_coefs=coefs[beam_idx, :, np.newaxis], **common
+        )
+        np.testing.assert_allclose(
+            vis_basis, vis_ref, atol=1e-8 * np.abs(vis_ref).max(),
+        )

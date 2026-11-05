@@ -62,8 +62,8 @@ def create_simulation_engine(
     ----------
     backend
         The backend to use for simulation.
-        Currently supported: "cpu", "gpu" (type-3 beam-pair path only; see
-        :mod:`fftvis.gpu.gpu_simulate`).
+        Currently supported: "cpu", "gpu" (see :mod:`fftvis.gpu.gpu_simulate`
+        for how the GPU engine differs from the CPU one).
     **kwargs
         Additional keyword arguments to pass to the simulation engine constructor.
 
