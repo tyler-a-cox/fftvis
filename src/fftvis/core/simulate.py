@@ -14,7 +14,7 @@ from matvis.core.coords import CoordinateRotation
 
 # Default accuracy for the non-uniform fast fourier transform based on precision
 default_accuracy_dict = {
-    1: 6e-8,
+    1: 1e-6,
     2: 1e-13,
 }
 
@@ -90,8 +90,8 @@ class SimulationEngine(ABC):
             have shape (nfreqs, ntimes, nants, nants).
         eps : float, default = None
             Desired accuracy of the non-uniform fast fourier transform. If None, the default accuracy
-            for the given precision will be used. For precision 1, the default accuracy is 6e-8, and for
-            precision 2, the default accuracy is 1e-12.
+            for the given precision will be used: 1e-6 for precision 1 and 1e-13 for precision 2.
+            With the single-precision default, FINUFFT can proceed if this tolerance is unattainable.
         upsample_factor : default = 2
             Upsampling factor for the non-uniform fast fourier transform. This is the factor by which the
             intermediate grid is upsampled. Only values of 1.25 or 2 are allowed. Can be useful for decreasing

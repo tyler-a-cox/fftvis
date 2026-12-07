@@ -22,7 +22,7 @@ from pyuvdata.beam_interface import BeamInterface
 from matvis import coordinates
 from matvis.core.coords import CoordinateRotation
 
-from ..core.simulate import SimulationEngine, default_accuracy_dict
+from ..core.simulate import SimulationEngine
 from ..core.antenna_gridding import check_antpos_griddability
 from .. import utils
 
@@ -586,9 +586,6 @@ class CPUSimulationEngine(SimulationEngine):
         else:
             real_dtype = np.float64
             complex_dtype = np.complex128
-
-        if eps is None:
-            eps = default_accuracy_dict[precision]
 
         if ra.dtype != real_dtype:
             ra = ra.astype(real_dtype)

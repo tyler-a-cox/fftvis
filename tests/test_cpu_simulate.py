@@ -151,7 +151,7 @@ def test_simulate(
     # Use fftvis to simulate visibilities
     fvis = simulate_vis(
         ants=ants,
-        eps=1e-10 if precision == 2 else 6e-8,
+        eps=1e-10 if precision == 2 else None,
         baselines=sim_baselines,
         precision=precision,
         nprocesses=nprocesses,
@@ -166,7 +166,7 @@ def test_simulate(
 
     fvis_all_bls = simulate_vis(
         ants=ants,
-        eps=1e-10 if precision == 2 else 6e-8,
+        eps=1e-10 if precision == 2 else None,
         precision=precision,
         nprocesses=nprocesses,
         source_buffer=0.75,
@@ -244,7 +244,7 @@ def test_simulate_gridded_type1_vs_type3(polarized, precision, shear_array, rota
     # Use fftvis type 1
     fvis_type1 = simulate_vis(
         ants=ants,
-        eps=1e-10 if precision == 2 else 6e-8,
+        eps=1e-10 if precision == 2 else None,
         precision=precision,
         source_buffer=0.75,
         beam=beam,
@@ -257,7 +257,7 @@ def test_simulate_gridded_type1_vs_type3(polarized, precision, shear_array, rota
     # Use fftvis type 3
     fvis_type3 = simulate_vis(
         ants=ants,
-        eps=1e-10 if precision == 2 else 6e-8,
+        eps=1e-10 if precision == 2 else None,
         precision=precision,
         source_buffer=0.75,
         beam=beam,
@@ -348,7 +348,7 @@ def test_sim_multiple_beams(use_analytic_beam, polarized, precision):
 
     shared_fftvis_kwargs = dict(
         ants=ants,
-        eps=1e-10 if precision == 2 else 6e-8,
+        eps=1e-10 if precision == 2 else None,
         baselines=sim_baselines,
         precision=precision,
         source_buffer=0.75,

@@ -9,7 +9,7 @@ from matvis.core.beams import prepare_beam_unpolarized
 
 from .core.beams import BeamEvaluator
 from .cpu.beams import CPUBeamEvaluator
-from .core.simulate import SimulationEngine, default_accuracy_dict
+from .core.simulate import SimulationEngine
 from .cpu.cpu_simulate import CPUSimulationEngine
 from .core.utils import get_desired_chunks, validate_beam_idx
 
@@ -165,8 +165,8 @@ def simulate_vis(
         have shape (nfreqs, ntimes, nants, nants).
     eps : float, default = None
         Desired accuracy of the non-uniform fast fourier transform. If None, the default accuracy
-        for the given precision will be used. For precision 1, the default accuracy is 6e-8, and for
-        precision 2, the default accuracy is 1e-12.
+        for the given precision will be used: 1e-6 for precision 1 and 1e-13 for precision 2.
+        With the single-precision default, FINUFFT can proceed if this tolerance is unattainable.
     upsample_factor : int, default = 2
         Upsampling factor for the non-uniform fast fourier transform. This is the factor by which the
         intermediate grid is upsampled. Only values of 1.25 or 2 are allowed. Can be useful for decreasing
@@ -237,10 +237,6 @@ def simulate_vis(
         Array of shape (nfreqs, ntimes, nants, nants) if polarized is False, and
         (nfreqs, ntimes, nfeed, nfeed, nants, nants) if polarized is True.
     """
-    # Get the accuracy for the given precision if not provided
-    if eps is None:
-        eps = default_accuracy_dict[precision]
-
     # Make sure antpos has the right format
     ants = {k: np.array(v) for k, v in ants.items()}
 
