@@ -11,9 +11,6 @@ from typing import Literal
 from ..core.simulate import default_accuracy_dict
 
 
-_SUPPORTS_ALLOW_TOL_TOO_SMALL = np.lib.NumpyVersion(finufft.__version__) >= "2.6.0"
-
-
 def _accuracy_options(eps: float | None, weights: np.ndarray) -> dict:
     """Resolve the default for the transform dtype and preserve explicit tolerances."""
     if eps is not None:
@@ -23,7 +20,7 @@ def _accuracy_options(eps: float | None, weights: np.ndarray) -> dict:
         options = {"eps": default_accuracy_dict[1]}
         # Type-3 transforms can have a geometry-dependent error floor above 1e-6.
         # Before 2.6, FINUFFT continued when the requested tolerance was too small.
-        if _SUPPORTS_ALLOW_TOL_TOO_SMALL:
+        if np.lib.NumpyVersion(finufft.__version__) >= "2.6.0":
             options["allow_tol_too_small"] = 1
         return options
 
