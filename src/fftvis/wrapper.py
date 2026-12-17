@@ -43,7 +43,12 @@ def create_beam_evaluator(
         evaluator.beam_idx = None
         return evaluator
     elif backend == "gpu":
-        raise NotImplementedError("GPU backend not yet implemented")
+        from .gpu.beams import GPUBeamEvaluator
+
+        evaluator = GPUBeamEvaluator(**kwargs)
+        evaluator.beam_list = []
+        evaluator.beam_idx = None
+        return evaluator
     else:
         raise ValueError(f"Unsupported backend: {backend}")
 
@@ -57,8 +62,8 @@ def create_simulation_engine(
     ----------
     backend
         The backend to use for simulation.
-        Currently supported: "cpu".
-        "gpu" is defined but not yet implemented.
+        Currently supported: "cpu", "gpu" (see :mod:`fftvis.gpu.gpu_simulate`
+        for how the GPU engine differs from the CPU one).
     **kwargs
         Additional keyword arguments to pass to the simulation engine constructor.
 

@@ -1,65 +1,47 @@
-import pytest
+"""Tests for fftvis.gpu.nufft and fftvis.gpu.utils outside the CPU shim.
+
+The parity cases run here only on a real GPU (``requires_gpu``); the same cases
+run on every machine under the CPU shim via ``tests/test_gpu_shim.py``.
+"""
+
 import numpy as np
-from fftvis.gpu.nufft import gpu_nufft2d, gpu_nufft3d
-from fftvis.gpu.gpu_simulate import GPUSimulationEngine
+import pytest
+
+from _gpu_nufft_cases import GPUNUFFTCases
+from fftvis.gpu import nufft, utils
 
 
-def test_gpu_nufft2d_not_implemented():
-    """Test that gpu_nufft2d raises NotImplementedError."""
-    # Create sample inputs
-    x = np.array([0.0])
-    y = np.array([0.0])
-    data = np.array([[1.0]])
-    u = np.array([0.0])
-    v = np.array([0.0])
-    eps = 1e-12  # Accuracy
-    
-    # Test that it raises NotImplementedError
-    with pytest.raises(NotImplementedError):
-        gpu_nufft2d(x, y, data, u, v, eps=eps)
+@pytest.mark.requires_gpu
+class TestGPUNUFFTParity(GPUNUFFTCases):
+    pass
 
 
-def test_gpu_nufft3d_not_implemented():
-    """Test that gpu_nufft3d raises NotImplementedError."""
-    # Create sample inputs
-    x = np.array([0.0])
-    y = np.array([0.0])
-    z = np.array([0.0])
-    data = np.array([[1.0]])
-    u = np.array([0.0])
-    v = np.array([0.0])
-    w = np.array([0.0])
-    eps = 1e-12  # Accuracy
-    
-    # Test that it raises NotImplementedError
-    with pytest.raises(NotImplementedError):
-        gpu_nufft3d(x, y, z, data, u, v, w, eps=eps)
+no_gpu_stack = pytest.mark.skipif(
+    utils.cp is not None and utils.cufinufft is not None,
+    reason="cupy and cufinufft are installed",
+)
 
 
-def test_gpu_simulation_engine_init():
-    """Test that GPUSimulationEngine initializes correctly."""
-    # Create a GPU simulation engine
-    engine = GPUSimulationEngine()
-    
-    # It should inherit from the abstract base class
-    from fftvis.core.simulate import SimulationEngine
-    assert isinstance(engine, SimulationEngine)
+@no_gpu_stack
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: nufft.gpu_nufft2d(*[np.zeros(1)] * 2, np.ones(1, complex), *[np.zeros(1)] * 2, eps=1e-6),
+        lambda: nufft.gpu_nufft3d(*[np.zeros(1)] * 3, np.ones(1, complex), *[np.zeros(1)] * 3, eps=1e-6),
+        lambda: nufft.gpu_nufft2d_type1(
+            *[np.zeros(1)] * 2, np.ones(1, complex), 4, np.zeros((2, 1), int), eps=1e-6
+        ),
+        lambda: utils.inplace_rot(np.eye(3), np.zeros((3, 1))),
+    ],
+    ids=["nufft2d", "nufft3d", "nufft2d_type1", "inplace_rot"],
+)
+def test_missing_gpu_stack_raises_import_error(call):
+    with pytest.raises(ImportError, match=r"fftvis\[gpu-cuda12\]"):
+        call()
 
 
-def test_gpu_simulation_engine_not_implemented():
-    """Test that GPUSimulationEngine methods raise NotImplementedError."""
-    # Create a GPU simulation engine
-    engine = GPUSimulationEngine()
-    
-    # Test that simulate raises NotImplementedError
-    with pytest.raises(NotImplementedError):
-        engine.simulate(
-            ants={},
-            freqs=np.array([]),
-            fluxes=np.array([]),
-            beam=None,
-            ra=np.array([]),
-            dec=np.array([]),
-            times=np.array([]),
-            telescope_loc=None
-        ) 
+def test_gpu_package_imports_without_gpu_stack():
+    """fftvis.gpu stays importable on CPU-only installs; errors come at call time."""
+    import fftvis.gpu
+
+    assert fftvis.gpu.gpu_nufft2d_type1 is nufft.gpu_nufft2d_type1

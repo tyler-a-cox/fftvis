@@ -320,3 +320,46 @@ def test_simulate_vis_precision():
     # Check data types
     assert vis_double.dtype == np.complex128
     assert vis_single.dtype == np.complex64 
+
+def test_simulate_vis_passes_same_arguments_to_each_backend(monkeypatch):
+    """simulate_vis hands the CPU and GPU engines identical arguments."""
+    from fftvis import wrapper
+    from pyuvdata.analytic_beam import ShortDipoleBeam
+
+    received = {}
+
+    class RecordingEngine:
+        def __init__(self, backend):
+            self.backend = backend
+
+        def simulate(self, **kwargs):
+            received[self.backend] = kwargs
+            return None
+
+    monkeypatch.setattr(
+        wrapper, "create_simulation_engine", lambda backend: RecordingEngine(backend)
+    )
+    rng = np.random.default_rng(0)
+    ants = {i: np.array([*rng.uniform(-10, 10, 2), 0.0]) for i in range(4)}
+    beam = ShortDipoleBeam()
+    for backend in ("cpu", "gpu"):
+        simulate_vis(
+            ants=ants, fluxes=np.ones((5, 2)), ra=np.zeros(5), dec=np.zeros(5),
+            freqs=np.array([1e8, 1.1e8]), times=np.array([2459845.0]), beam=beam,
+            telescope_loc=EarthLocation.from_geodetic(21.4, -30.7), polarized=True,
+            nprocesses=3, min_chunks=2, eps=1e-8, upsample_factor=1.25,
+            beam_spline_opts={"order": 1}, backend=backend,
+        )
+
+    cpu, gpu = received["cpu"], received["gpu"]
+    assert cpu.keys() == gpu.keys()
+    for key in cpu:
+        if key == "beam_list":
+            assert [b.beam for b in cpu[key]] == [b.beam for b in gpu[key]]
+        elif isinstance(cpu[key], np.ndarray):
+            np.testing.assert_array_equal(cpu[key], gpu[key])
+        elif key == "ants":
+            assert all(np.array_equal(cpu[key][a], gpu[key][a]) for a in cpu[key])
+        else:
+            assert cpu[key] == gpu[key], key
+    assert cpu["nchunks"] == 2 and cpu["nprocesses"] == 3
